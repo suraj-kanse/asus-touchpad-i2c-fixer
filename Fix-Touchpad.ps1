@@ -11,7 +11,11 @@ param(
     [switch]$CreateShortcut,
     [switch]$RemoveShortcut,
     [switch]$RegisterPath,
-    [switch]$UnregisterPath
+    [switch]$UnregisterPath,
+    [ValidateRange(0, 10)]
+    [int]$MaxRetries = 3,
+    [ValidateRange(1, 120)]
+    [int]$RetryDelaySeconds = 10
 )
 
 $TOUCHPAD_HARDWARE_ID = "*ASUP1204*"
@@ -130,6 +134,10 @@ function Get-GPIOControllers {
 }
 
 function Reset-Touchpad {
+    param(
+        [switch]$SuppressFailureNotification
+    )
+
     $device = Get-TouchpadDevice
     if (-not $device) {
         Write-Log "Cannot reset: No touchpad device found." "ERROR"
@@ -242,10 +250,47 @@ function Reset-Touchpad {
         Send-Notification -Title "Touchpad Auto-Fixer" -Message "Touchpad reset succeeded."
         return $true
     } else {
-        Write-Log "Could not recover the touchpad. Manual intervention or a restart may be required." "ERROR"
-        Send-Notification -Title "Touchpad Auto-Fixer" -Message "Failed to recover touchpad. Manual reset or restart required."
+        Write-Log "Could not recover the touchpad on this attempt." "ERROR"
+        if (-not $SuppressFailureNotification) {
+            Send-Notification -Title "Touchpad Auto-Fixer" -Message "Failed to recover touchpad. Manual reset or restart required."
+        }
         return $false
     }
+}
+
+function Invoke-TouchpadResetWithRetry {
+    param(
+        [int]$Retries = 3,
+        [int]$DelaySeconds = 10
+    )
+
+    $totalAttempts = 1 + $Retries
+    for ($attempt = 1; $attempt -le $totalAttempts; $attempt++) {
+        $hasMoreAttempts = $attempt -lt $totalAttempts
+        if ($attempt -gt 1) {
+            Write-Log "Auto-retry attempt $($attempt - 1) of $Retries..." "INFO"
+        }
+
+        if (Reset-Touchpad -SuppressFailureNotification:$hasMoreAttempts) {
+            return $true
+        }
+
+        if ($hasMoreAttempts) {
+            Write-Log "Reset failed. Waiting $DelaySeconds seconds before auto-retry..." "WARNING"
+            Start-Sleep -Seconds $DelaySeconds
+
+            # Check if Windows recovered the device during the cooldown
+            $device = Get-TouchpadDevice
+            if ($device -and $device.Status -eq "OK") {
+                Write-Log "Touchpad recovered during cooldown!" "SUCCESS"
+                Send-Notification -Title "Touchpad Auto-Fixer" -Message "Touchpad recovered and is now working."
+                return $true
+            }
+        }
+    }
+
+    Write-Log "All $totalAttempts attempt(s) failed. Manual intervention or a restart may be required." "ERROR"
+    return $false
 }
 
 function Register-AutomationTask {
@@ -503,6 +548,7 @@ if (-not $isAdmin) {
     if ($Force) { $argList += " -Force" }
     if ($Silent) { $argList += " -Silent" }
     if ($LogFile) { $argList += " -LogFile `"$LogFile`"" }
+    $argList += " -MaxRetries $MaxRetries -RetryDelaySeconds $RetryDelaySeconds"
     
     try {
         Start-Process powershell -ArgumentList $argList -Verb RunAs
@@ -513,8 +559,8 @@ if (-not $isAdmin) {
     }
 }
 
-# 4. Perform Reset
-$result = Reset-Touchpad
+# 4. Perform Reset (with automatic retry on failure)
+$result = Invoke-TouchpadResetWithRetry -Retries $MaxRetries -DelaySeconds $RetryDelaySeconds
 if ($result) {
     exit 0
 } else {
