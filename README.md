@@ -24,13 +24,10 @@ The initial workaround was to manually open Device Manager, right-click and unin
 ### 4. The Permanent Solution (Zero-Reboot Automation)
 To solve this permanently without reboots, we engineered a script that targets the root cause—the system power state of the I2C bus:
 - **Deep Coordinated Bus Power Cycle**: Instead of restarting the computer, the script disables the touchpad, the `Intel Serial IO I2C Host Controllers`, and the `Intel Serial IO GPIO Host Controller` (which manages the touchpad's physical power and interrupt lines). It waits 3 seconds to fully discharge any residual voltage, and then enables them in the correct physical dependency sequence (GPIO -> I2C -> Touchpad). This forces the physical I2C bus to re-negotiate the handshake, instantly clearing the Code 10 error.
-- **Event-Driven Automation**: The script installs a Windows Scheduled Task running under `HighestAvailable` (SYSTEM) privileges that triggers automatically on Windows event logs:
-  - User Logon
-  - System Wake-from-sleep (`Kernel-Power` Event ID 107)
-  - System Exit from Modern Standby (`Kernel-Power` Event ID 507)
-  - General Resume (`Power-Troubleshooter` Event ID 1)
+- **Failure-Only Event-Driven Automation**: The script installs a Windows Scheduled Task running under `HighestAvailable` privileges that triggers **only when a PnP device/driver fails to start** (`Microsoft-Windows-Kernel-PnP/Configuration`, Event ID `411`). It does **not** run unnecessarily on every sleep, wake, shutdown, or logon.
+- **Auto-Retry on Failure**: If the first reset attempt cannot resolve the issue, the script automatically waits (`10` seconds by default) and retries up to `3` times before giving up.
 
-This results in a completely hands-off solution: the moment your laptop wakes up, the script runs in the background and resolves the issue before you even place your hand on the trackpad.
+This results in a completely hands-off, zero-waste solution: the script stays completely dormant during normal sleep/wake/reboot cycles and only springs into action if the driver actually fails.
 
 ---
 
@@ -46,7 +43,7 @@ This results in a completely hands-off solution: the moment your laptop wakes up
 ## Resource & Performance Profile
 To keep system overhead at absolute zero, this utility is built with efficiency and safety in mind:
 - **0% Idle Overhead**: There are no background processes, services, or tray icons running. Windows Task Scheduler manages the event trigger natively, consuming **0% CPU and 0 MB RAM** while the laptop is in use.
-- **Short Active Duration**: When triggered (on logon or sleep wakeup), the script runs for only 5–7 seconds (which includes a built-in 3-second delay to allow voltage to drain from the hardware controllers) and then terminates.
+- **Short Active Duration**: Only when a PnP device failure occurs, the script runs for 5–7 seconds (including a built-in 3-second delay to allow voltage to drain from the hardware controllers), automatically retries if needed, and then terminates.
 - **Minimal Footprint**: During active execution, it consumes less than 1-2% CPU and ~40 MB of RAM, both of which are fully deallocated upon exit.
 - **Native & Safe**: The script utilizes official, built-in Windows cmdlets (`Disable-PnpDevice` / `Enable-PnpDevice`) and tools (`pnputil.exe`) to execute resets safely. It does not modify system files, write to the registry, or bypass kernel-level security checks.
 
@@ -88,6 +85,8 @@ To keep system overhead at absolute zero, this utility is built with efficiency 
 - `-RemoveShortcut`: Deletes the "Fix Touchpad" Start Menu shortcut.
 - `-RegisterPath`: Adds the script folder to the Windows User PATH environment variable to enable the global `Fix-Touchpad` command.
 - `-UnregisterPath`: Removes the script folder from the environment PATH.
+- `-MaxRetries <Int>`: Number of automatic retry attempts if the initial reset fails (defaults to `3`, range `0–10`).
+- `-RetryDelaySeconds <Int>`: Cooldown wait in seconds between automatic retries (defaults to `10`, range `1–120`).
 
 ## Uninstallation
 To cleanly remove the background task, Start Menu shortcut, and PATH registration, run:
