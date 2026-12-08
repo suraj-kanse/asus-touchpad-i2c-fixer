@@ -249,7 +249,7 @@ function Reset-Touchpad {
 }
 
 function Register-AutomationTask {
-    Write-Log "Registering Windows Scheduled Task for automation..." "INFO"
+    Write-Log "Registering Windows Scheduled Task for failure-only automation..." "INFO"
     
     $xmlTemplate = @"
 <?xml version="1.0" encoding="UTF-16"?>
@@ -257,19 +257,12 @@ function Register-AutomationTask {
   <RegistrationInfo>
     <Date>2026-08-14T19:22:00</Date>
     <Author>Touchpad Fixer Utility</Author>
-    <Description>Automatically runs touchpad diagnostics and resets the I2C bus on wakeup/logon.</Description>
+    <Description>Automatically runs touchpad diagnostics and resets the I2C bus only when a PnP device/driver failure is detected.</Description>
   </RegistrationInfo>
   <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>
-    </LogonTrigger>
     <EventTrigger>
       <Enabled>true</Enabled>
-      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="System"&gt;&lt;Select Path="System"&gt;*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and (EventID=107 or EventID=507)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
-    </EventTrigger>
-    <EventTrigger>
-      <Enabled>true</Enabled>
-      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="System"&gt;&lt;Select Path="System"&gt;*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and (EventID=1)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Microsoft-Windows-Kernel-PnP/Configuration"&gt;&lt;Select Path="Microsoft-Windows-Kernel-PnP/Configuration"&gt;*[System[Provider[@Name='Microsoft-Windows-Kernel-PnP'] and (EventID=411)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
     </EventTrigger>
   </Triggers>
   <Principals>
@@ -294,7 +287,7 @@ function Register-AutomationTask {
     <Hidden>false</Hidden>
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
     <WakeToRun>false</WakeToRun>
-    <ExecutionTimeLimit>PT1M</ExecutionTimeLimit>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
     <Priority>7</Priority>
   </Settings>
   <Actions Context="Author">
@@ -311,7 +304,7 @@ function Register-AutomationTask {
     try {
         Register-ScheduledTask -TaskName $TASK_NAME -Xml $xml -Force | Out-Null
         Write-Log "Successfully registered Scheduled Task '$TASK_NAME'." "SUCCESS"
-        Write-Log "The script will run automatically on logon and system wake (from sleep or Modern Standby)." "SUCCESS"
+        Write-Log "The script will run automatically ONLY when a PnP device/driver failure occurs (Event ID 411)." "SUCCESS"
     } catch {
         Write-Log "Failed to register Scheduled Task: $_" "ERROR"
         exit 1
